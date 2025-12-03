@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OpenAI Chat Service</title>
+    <style>
+        :root {
+            color-scheme: light dark;
+            --bg: #f7f7fb;
+            --card: #ffffff;
+            --border: #d4d8e8;
+            --accent: #3f51b5;
+            --accent-dark: #2c3d99;
+            --text: #21243a;
+        }
+        body {
+            font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            margin: 0;
+            padding: 0;
+            background: var(--bg);
+            color: var(--text);
+        }
+        header {
+            padding: 1.25rem 2rem;
+            background: var(--card);
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 0.5rem;
+        }
+        header h1 {
+            margin: 0;
+            font-size: 1.5rem;
+        }
+        header span {
+            font-size: 0.95rem;
+            color: #5e627a;
+        }
+        main {
+            max-width: 960px;
+            margin: 0 auto;
+            padding: 2rem 1rem 3rem;
+        }
+        #chat-log {
+            min-height: 400px;
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 1.5rem;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 1rem;
+            box-shadow: 0 30px 60px rgba(47, 72, 107, 0.14);
+        }
+        .message {
+            max-width: 85%;
+            padding: 0.85rem 1rem;
+            border-radius: 12px;
+            line-height: 1.5;
+            white-space: pre-wrap;
+            word-break: break-word;
+        }
+        .message.user {
+            align-self: flex-end;
+            background: var(--accent);
+            color: #fff;
+            border-bottom-right-radius: 4px;
+        }
+        .message.assistant {
+            align-self: flex-start;
+            background: #ecf0ff;
+            border-bottom-left-radius: 4px;
+        }
+        .message.system {
+            align-self: center;
+            background: transparent;
+            color: #5e627a;
+            font-style: italic;
+        }
+        #status-line {
+            margin-top: 0.75rem;
+            min-height: 1.2rem;
+            font-size: 0.9rem;
+            color: #5e627a;
+        }
+        form {
+            margin-top: 1.5rem;
+            display: flex;
+            gap: 0.75rem;
+            flex-wrap: wrap;
+        }
+        textarea {
+            flex: 1 1 480px;
+            min-height: 80px;
+            padding: 0.85rem;
+            font-size: 1rem;
+            border-radius: 8px;
+            border: 1px solid var(--border);
+            resize: vertical;
+        }
+        button {
+            padding: 0.85rem 1.75rem;
+            font-size: 1rem;
+            border: none;
+            border-radius: 8px;
+            background: var(--accent);
+            color: #fff;
+            cursor: pointer;
+            transition: background 0.15s ease;
+        }
+        button:hover {
+            background: var(--accent-dark);
+        }
+        button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+        #error-banner {
+            margin-top: 1rem;
+            padding: 0.75rem 1rem;
+            border-radius: 8px;
+            display: none;
+            background: #fdecea;
+            color: #b3261e;
+            border: 1px solid #f5c6cb;
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>OpenAI Chat Service</h1>
+        <span>Python (Django) backend · OpenAI server-side calls</span>
+    </header>
+    <main>
+        <section id="chat-log" aria-live="polite"></section>
+        <div id="status-line" role="status"></div>
+        <div id="error-banner" role="alert"></div>
+        <form id="chat-form" autocomplete="off">
+            <textarea id="message-input" placeholder="Ask the assistant anything..." required></textarea>
+            <button type="submit">Send</button>
+        </form>
+    </main>
+    <script>
+        const chatLog = document.getElementById('chat-log');
+        const form = document.getElementById('chat-form');
+        const textarea = document.getElementById('message-input');
+        const statusLine = document.getElementById('status-line');
+        const errorBanner = document.getElementById('error-banner');
+        const templateSystemMessage = {
+            role: 'system',
+            content: 'You are a helpful assistant who gives concise, developer-friendly responses.'
+        };
+        const messages = [templateSystemMessage];
+        const submitButton = form.querySelector('button[type="submit"]');
+
+        function appendMessage(role, content) {
+            const bubble = document.createElement('div');
+            bubble.className = `message ${role}`;
+            bubble.textContent = content;
+            chatLog.appendChild(bubble);
+            chatLog.scrollTop = chatLog.scrollHeight;
+        }
+
+        function setStatus(text) {
+            statusLine.textContent = text || '';
+        }
+
+        function showError(text) {
+            if (text) {
+                errorBanner.style.display = 'block';
+                errorBanner.textContent = text;
+            } else {
+                errorBanner.style.display = 'none';
+                errorBanner.textContent = '';
+            }
+        }
+
+        function getCsrfToken() {
+            return document.cookie
+                .split(';')
+                .map(cookie => cookie.trim())
+                .find(cookie => cookie.startsWith('csrftoken='))
+                ?.split('=')[1];
+        }
+
+        async function sendMessage(event) {
+            event.preventDefault();
+            showError('');
+            const prompt = textarea.value.trim();
+            if (!prompt) {
+                showError('Please enter a question before sending.');
+                return;
+            }
+
+            appendMessage('user', prompt);
+            messages.push({ role: 'user', content: prompt });
+            textarea.value = '';
+            textarea.focus();
+            submitButton.disabled = true;
+            setStatus('Thinking...');
+
+            try {
+                const response = await fetch('/api/chat/', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRFToken': getCsrfToken() || ''
+                    },
+                    body: JSON.stringify({ messages })
+                });
+
+                if (!response.ok) {
+                    const errorData = await response.json().catch(() => ({}));
+                    throw new Error(errorData.error || 'Unexpected error from the server.');
+                }
+
+                const data = await response.json();
+                if (!data.reply) {
+                    throw new Error('The OpenAI API did not return any content.');
+                }
+
+                appendMessage('assistant', data.reply);
+                messages.push({ role: 'assistant', content: data.reply });
+            } catch (error) {
+                showError(error.message);
+            } finally {
+                submitButton.disabled = false;
+                setStatus('');
+            }
+        }
+
+        appendMessage('system', templateSystemMessage.content);
+        form.addEventListener('submit', sendMessage);
+    </script>
+</body>
+</html>
